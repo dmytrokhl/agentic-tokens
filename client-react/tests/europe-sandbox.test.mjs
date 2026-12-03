@@ -39,7 +39,7 @@ test("Europe enrollment opts into v2 and exposes only identifiers and provider s
   });
   const result = await enrollEuropeCard("sandbox/card", "buyer@example.test");
   assert.deepEqual(calls, [{ url: "/api/cards/sandbox%2Fcard/agentic-tokens", body: {
-    data: { type: "agentic_tokens", attributes: { consumer_email: "buyer@example.test", visa_flow: "v2" } },
+    data: { type: "agentic_tokens", attributes: { consumer_email: "buyer@example.test" } },
   } }]);
   assert.deepEqual(result, { tokenId: "sandbox-token", provisioningStatus: "INACTIVE", cardholderVerification: "passkey" });
 });

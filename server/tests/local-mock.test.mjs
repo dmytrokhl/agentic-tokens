@@ -70,7 +70,7 @@ test("synthetic cards use real local API enrollment once and retain provider sta
   release();
   for (const response of await Promise.all(requests)) assert.deepEqual(await response.json(), enrollment);
   assert.deepEqual(calls[2], [config.apiUrl, "POST", "/cards/synthetic-card/agentic-tokens", {
-    data: { type: "agentic_tokens", attributes: { consumer_email: "buyer@example.test", visa_flow: "v1" } },
+    data: { type: "agentic_tokens", attributes: { consumer_email: "buyer@example.test" } },
   }]);
   assert.deepEqual(await (await post("/api/cards/synthetic-card/agentic-tokens")).json(), enrollment);
   assert.equal(calls.length, 3);
@@ -115,7 +115,7 @@ test("mock API client skips dotenv and never logs synthetic access tokens or req
 });
 
 
-test("fixture selection forwards all networks and separates enrollment flow caches", async (t) => {
+test("fixture selection forwards all networks and reuses enrollment for the selected scenario", async (t) => {
   const config = readMockConfig(mockEnv);
   const calls = [];
   const changed = [];
@@ -130,7 +130,7 @@ test("fixture selection forwards all networks and separates enrollment flow cach
     if (path === "/mock/cards") return { status: 201, data: { data: { id: body.network + "-card", attributes: {
       card_brand: body.network.toUpperCase(), last4: "1000", exp_month: 12, exp_year: 30,
     } } } };
-    return { status: 201, data: { data: { id: `${body.data.attributes.visa_flow}-token`, attributes: body.data.attributes } } };
+    return { status: 201, data: { data: { id: "fixture-token", attributes: body.data.attributes } } };
   } });
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -147,18 +147,17 @@ test("fixture selection forwards all networks and separates enrollment flow cach
     assert.equal(response.status, 201);
     const card = await response.json();
     assert.equal(card.card.brand, network.toUpperCase());
-    assert.equal(card.card.vaultId, network === "visa" ? "e2e-visa-passkey" : `e2e-${network}`);
+    assert.equal(card.card.vaultId, network === "visa" ? "e2e-visa-europe" : `e2e-${network}`);
   }
   assert.equal((await post("/api/mock/scenario", { scenario: "eu-web" })).status, 200);
-  const attrs = { consumer_email: "actual-fixture@example.test", consumer_id: "unchanged-consumer", device_id: "device", visa_flow: "v2" };
+  const attrs = { consumer_email: "actual-fixture@example.test", consumer_id: "unchanged-consumer", device_id: "device" };
   const body = { data: { type: "agentic_tokens", attributes: attrs } };
   const enrollmentPath = "/api/cards/visa-card/agentic-tokens";
   const first = await (await post(enrollmentPath, body)).json();
   assert.deepEqual(first.data.attributes, attrs);
-  const legacy = await (await post(enrollmentPath)).json();
-  assert.equal(legacy.data.id, "v1-token");
-  assert.equal((await (await post(enrollmentPath, body)).json()).data.id, "v2-token");
-  assert.equal(calls.filter((item) => item[2] === "/cards/visa-card/agentic-tokens").length, 2);
+  assert.equal(first.data.id, "fixture-token");
+  assert.equal((await (await post(enrollmentPath, body)).json()).data.id, "fixture-token");
+  assert.equal(calls.filter((item) => item[2] === "/cards/visa-card/agentic-tokens").length, 1);
   failedScenario = true;
   assert.equal((await post("/api/mock/scenario", { scenario: "visa-otp" })).status, 502);
   const selected = await (await fetch(base + "/api/mock/scenario")).json();

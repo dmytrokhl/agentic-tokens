@@ -90,7 +90,7 @@ export function MockPreparation({ config }: { config: AppConfig }) {
       if (attempt !== attemptRef.current) return;
       const result = await apiResponse<NonNullable<MockCard["enrollment"]>>(
         "POST", `/cards/${encodeURIComponent(selected.cardId)}/agentic-tokens`,
-        { data: { type: "agentic_tokens", attributes: { consumer_email: "buyer@example.test", visa_flow: "v2" } } },
+        { data: { type: "agentic_tokens", attributes: { consumer_email: "buyer@example.test" } } },
       );
       if (attempt !== attemptRef.current) return;
       if (!result.ok || !result.body.data?.id) throw new Error("Unavailable");

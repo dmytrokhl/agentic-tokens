@@ -5,7 +5,7 @@ const profile = (scenario, network, providerMode, vaultId, browserSupported, des
 });
 export const MOCK_SCENARIOS = Object.freeze([
   ...["eu-web", "eu-existing-passkey", "eu-binding-approved", "eu-iframe-existing-passkey", "eu-iframe-binding-approved"].map((name) =>
-    profile(name, "visa", name, "e2e-visa-passkey", !["eu-existing-passkey", "eu-binding-approved"].includes(name),
+    profile(name, "visa", name, "e2e-visa-europe", !["eu-existing-passkey", "eu-binding-approved"].includes(name),
       name.includes("iframe") ? "Simulated iframe-guide context; provider acceptance remains unverified."
         : name === "eu-web" ? "Simulated EU issuer WEB challenge."
           : "VTS authenticationRequest context; browser mapping is unsupported.")),
@@ -101,8 +101,8 @@ export function installMockRoutes(app, { mockConfig, callVgs, onScenarioChanged 
     }
     const supplied = req.body ?? {};
     const body = { ...supplied, data: { ...supplied.data, type: supplied.data?.type ?? "agentic_tokens",
-      attributes: { consumer_email: "buyer@example.test", visa_flow: "v1", ...supplied.data?.attributes } } };
-    const key = JSON.stringify([card.cardId, selected.scenario, body.data.attributes.visa_flow]);
+      attributes: { consumer_email: "buyer@example.test", ...supplied.data?.attributes } } };
+    const key = JSON.stringify([card.cardId, selected.scenario]);
     if (enrollments.has(key)) { card.enrollment = enrollments.get(key); return res.status(200).json(card.enrollment); }
     try {
       let pending = pendingEnrollments.get(key);

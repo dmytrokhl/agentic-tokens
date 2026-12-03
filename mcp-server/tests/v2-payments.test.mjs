@@ -176,12 +176,58 @@ test("new enrollment retains provider consumer and verification facts without a 
   };
   await authorizeV2Payment({ paymentRequestId: "first", cardId: "card" }, f.ctx);
   const enrolled = f.calls.find((c) => c.path === "/cards/card/agentic-tokens");
-  assert.equal(enrolled.body.data.attributes.visa_flow, "v2");
+  assert.equal(Object.hasOwn(enrolled.body.data.attributes, "visa_flow"), false);
   assert.match(enrolled.body.data.attributes.consumer_id, /^[a-f0-9]{32}$/);
   const issued = f.calls.find((c) => c.path.startsWith("/cryptograms?")).body.data.attributes;
   assert.equal(issued.consumer_id, "new-consumer");
   assert.equal(f.wallets.get("buyer").deviceId, "new-device");
   assert.equal(f.calls.some((c) => c.path.startsWith("/intents?")), false);
+});
+
+test("two independent EU purchases reuse the buyer's enrolled token and consumer", async () => {
+  const f = fixture();
+  f.wallets.clear();
+  const returnedToken = "token-from-enrollment";
+  const returnedConsumer = "consumer-from-enrollment";
+  const enrollPath = "/cards/card/agentic-tokens";
+  const api = f.ctx.api;
+  f.ctx.api = async (path, options) => {
+    if (path === enrollPath) {
+      f.calls.push({ path, ...options });
+      return { data: { id: returnedToken, attributes: { consumer_id: returnedConsumer } } };
+    }
+    const response = await api(path, options);
+    if (path.startsWith("/cryptograms?")) {
+      response.data.attributes.intent_id = "instruction-" + options.body.data.attributes.transaction.transaction_reference_id;
+    }
+    return response;
+  };
+
+  const order = { ...f.requests.get("first"), mandate: { quantity: 1 } };
+  for (const id of ["first", "second"]) {
+    f.requests.set(id, { ...order, id });
+    const assuranceData = structuredClone(evidence);
+    assuranceData[0].methodResults.fidoAssertionData.code = "payment-" + id;
+    f.sessions.set("binding-" + id, { phase: "PAYMENT", buyerId: "buyer", cardId: "card",
+      tokenId: returnedToken, assuranceData });
+    const result = await authorizeV2Payment({ paymentRequestId: id, cardId: "card" }, f.ctx);
+    assert.equal(result.status, "completed");
+    assert.equal(result.intentId, "instruction-" + id);
+    f.flows.clear();
+  }
+
+  assert.equal(f.calls.filter(call => call.path === enrollPath).length, 1);
+  const issued = f.calls.filter(call => call.path.startsWith("/cryptograms?"));
+  assert.equal(issued.length, 2);
+  for (const [index, id] of ["first", "second"].entries()) {
+    const query = new URL(issued[index].path, f.ctx.apiBaseUrl).searchParams;
+    assert.equal(query.get("tokenId"), returnedToken);
+    assert.equal(query.has("intentId"), false);
+    const attrs = issued[index].body.data.attributes;
+    assert.equal(attrs.consumer_id, returnedConsumer);
+    assert.equal(attrs.transaction.transaction_reference_id, id);
+    assert.equal(attrs.assurance_data[0].methodResults.fidoAssertionData.code, "payment-" + id);
+  }
 });
 
 test("concurrent resumes issue one credential and one confirmation", async () => {

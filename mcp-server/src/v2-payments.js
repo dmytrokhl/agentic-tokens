@@ -171,7 +171,7 @@ async function acquireToken(ctx, args, flow) {
   }
   const consumerId = wallet?.consumerId ?? createHash('sha256').update(ctx.appBaseUrl + '\0' + flow.buyerId).digest('hex').slice(0, 32);
   const response = await mutate(ctx, flow, "enrolling_token", `/cards/${encoded(flow.cardId)}/agentic-tokens`,
-    envelope("agentic_tokens", { consumer_email: args.consumerEmail || ctx.defaultConsumerEmail, consumer_id: consumerId, visa_flow: "v2" }));
+    envelope("agentic_tokens", { consumer_email: args.consumerEmail || ctx.defaultConsumerEmail, consumer_id: consumerId }));
   if (!response?.data?.id) throw new Error("Visa enrollment returned no token identifier.");
   flow.tokenId = response.data.id;
   flow.consumerId = response.data.attributes?.consumer_id ?? null;

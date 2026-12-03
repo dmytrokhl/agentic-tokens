@@ -28,7 +28,7 @@ export async function enrollEuropeCard(cardId: string, consumerEmail: string): P
   const response = await apiResponse<{
     data?: { id?: string; attributes?: { consumer_id?: string; device_id?: string; cardholder_verification?: string; provision?: VisaProvision } };
   }>("POST", `/cards/${encodeURIComponent(cardId)}/agentic-tokens`, {
-    data: { type: "agentic_tokens", attributes: { consumer_email: consumerEmail, visa_flow: "v2" } },
+    data: { type: "agentic_tokens", attributes: { consumer_email: consumerEmail } },
   });
   if (!response.ok || !response.body?.data?.id) {
     throw new Error(`Visa v2 enrollment failed (HTTP ${response.status}). Check the sandbox card and vault configuration.`);
