@@ -1,16 +1,26 @@
+import { demoEnvironment, euProfileConfigured, withDemoProfile } from "./demo-profile.js";
+import { installCardArtRoutes } from "./card-art.js";
+import { installMockCheckoutRoutes } from "./mock-checkout.js";
+import { installCertificationRoutes } from "./certification-agent.js";
+import { europeBrowserConfig } from "./europe-config.js";
 import express from "express";
-import { config as loadEnv } from "dotenv";
-import { config as vgsConfig, callVgs, getAccessToken, hasCredentials } from "./vgs.js";
+import { installV2Routes } from "./v2-adapter.js";
+import { installDeviceBindingRoutes } from "./device-bindings.js";
+import { installVisaLocalRoutes } from "./visa-local.js";
+import { config as vgsConfig, callVgs, getAccessToken, hasCredentials, mockConfig, setMockProfile } from "./vgs.js";
+import { installMockRoutes, mockBrowserConfig } from "./local-mock.js";
 import { enrichCardSurface, enrichMissingCardSurfaces } from "./card-surface.js";
 import { getOtpOptions, sendOrVerifyOtp } from "./otp.js";
 
-loadEnv();
-
 const app = express();
+app.use((req, res, next) => {
+  try { withDemoProfile(req.get("X-Demo-Profile"), next); }
+  catch (error) { res.status(503).json({ error: error.message }); }
+});
 app.use((req, res, next) => {
   res.header("Access-Control-Allow-Origin", "*");
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE");
-  res.header("Access-Control-Allow-Headers", "Content-Type");
+  res.header("Access-Control-Allow-Headers", "Content-Type, X-Demo-Profile");
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
@@ -21,8 +31,26 @@ app.use((err, req, res, next) => {
   }
   next(err);
 });
+const mockCards = installMockRoutes(app, { mockConfig, callVgs, onScenarioChanged: setMockProfile });
+installV2Routes(app, { callVgs, apiUrl: () => vgsConfig.apiUrl });
+installDeviceBindingRoutes(app, { callVgs, apiUrl: () => vgsConfig.apiUrl });
+installCardArtRoutes(app, { callVgs, apiUrl: () => vgsConfig.apiUrl });
+if (!mockConfig) installVisaLocalRoutes(app, {
+  apiUrl: vgsConfig.apiUrl, appOrigin: process.env.AGENTIC_CERTIFICATION_APP_ORIGIN,
+});
+
+if (!mockConfig) {
+  const euLocal = express();
+  installVisaLocalRoutes(euLocal, { apiUrl: process.env.VGS_EU_API_URL || vgsConfig.apiUrl });
+  app.use("/api/visa-eu-local", (req, res, next) => {
+    req.url = `/api/visa-local${req.url}`;
+    euLocal(req, res, next);
+  });
+}
 
 const PORT = process.env.PORT || 3000;
+const certification = installCertificationRoutes(app, { config: vgsConfig, mockConfig });
+installMockCheckoutRoutes(app, { mockConfig, cards: mockCards, visaAgent: process.env.AGENTIC_VISA_AGENT, port: PORT });
 
 function handler(fn) {
   return async (req, res) => {
@@ -40,6 +68,7 @@ function handler(fn) {
 
 // GET /api/token — get access token for SDK (device binding calls VGS API from the browser)
 app.get("/api/token", handler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   const token = await getAccessToken();
   res.json({ access_token: token });
 }));
@@ -47,10 +76,14 @@ app.get("/api/token", handler(async (req, res) => {
 // GET /api/config — runtime config for the browser (vault id, environment)
 // Keeps client builds env-agnostic: no Vite rebuild required when the vault changes.
 app.get("/api/config", (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   res.json({
+    ...mockBrowserConfig(mockConfig),
+    ...europeBrowserConfig(demoEnvironment()),
+    euProfileConfigured: euProfileConfigured(),
     vaultId: vgsConfig.vaultId,
     vaultEnv: vgsConfig.vaultEnv,
-    collectJsUrl: process.env.VGS_COLLECT_JS || "https://js.verygoodvault.com/vgs-collect/4.0.0/vgs-collect.js",
+    collectJsUrl: mockConfig ? "" : process.env.VGS_COLLECT_JS || "https://js.verygoodvault.com/vgs-collect/4.0.0/vgs-collect.js",
   });
 });
 
@@ -61,7 +94,7 @@ app.get("/api/config", (req, res) => {
 app.post("/api/cards/:cardId/agentic-tokens", handler(async (req, res) => {
   const { status, data } = await callVgs(
     vgsConfig.apiUrl, "POST",
-    `/cards/${req.params.cardId}/agentic-tokens`,
+    `/cards/${encodeURIComponent(req.params.cardId)}/agentic-tokens`,
     req.body
   );
   res.status(status).json(data);
@@ -248,7 +281,9 @@ function debugMerchantCard(stage, buyerId, body, surface) {
 
 // --- Start ---
 
-app.listen(PORT, () => {
+if (certification.enabled) app.use(express.static(certification.staticRoot));
+
+app.listen(PORT, certification.enabled ? "127.0.0.1" : undefined, () => {
   console.log(`Sample app running on port ${PORT}`);
   console.log(`CMP API:     ${vgsConfig.cmpApiUrl}`);
   console.log(`Agentic API: ${vgsConfig.apiUrl}`);

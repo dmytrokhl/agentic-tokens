@@ -1,8 +1,10 @@
+import { CurrencyField } from "./CurrencyField";
 import { useEffect, useRef, useState } from "react";
 import { fetchAccessToken } from "../api";
 import { useAppState, useStepStatus } from "../useAppState";
 import { Step } from "./Step";
 import { Field, Row, Button } from "./ui";
+import { manualVisaSessionOptions } from "../manual-visa";
 
 const SANDBOX_OTP = "456789";
 
@@ -11,15 +13,15 @@ interface Props {
 }
 
 export function DeviceBinding({ consumerEmail }: Props) {
-  const { state, setState, log, setLoading, completeStep, sessionRef } = useAppState();
+  const { state, setState, log, setLoading, completeStep, sessionRef, manualVisaConfig } = useAppState();
   const { loading, num } = useStepStatus("deviceBinding");
   const [response, setResponse] = useState<unknown>(null);
-  const [environment, setEnvironment] = useState(import.meta.env.VITE_DEFAULT_ENVIRONMENT || "sandbox");
-  const [authAmount, setAuthAmount] = useState("100");
+  const [environment, setEnvironment] = useState(manualVisaConfig ? "live" : import.meta.env.VITE_DEFAULT_ENVIRONMENT || "sandbox");
+  const [authAmount, setAuthAmount] = useState(manualVisaConfig ? "25.00" : "100");
   const [currencyCode, setCurrencyCode] = useState("840");
-  const [merchantName, setMerchantName] = useState("VGS");
+  const [merchantName, setMerchantName] = useState(manualVisaConfig ? "Cleverbridge" : "VGS");
   const [otpVisible, setOtpVisible] = useState(false);
-  const [otp, setOtp] = useState(SANDBOX_OTP);
+  const [otp, setOtp] = useState(manualVisaConfig ? "" : SANDBOX_OTP);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [otpMethods, setOtpMethods] = useState<any[]>([]);
   const [selectedMethodId, setSelectedMethodId] = useState("");
@@ -55,8 +57,15 @@ export function DeviceBinding({ consumerEmail }: Props) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const { VgsAgenticAuth }: any = await import("../vgs-agentic-auth.js");
       const flow = new VgsAgenticAuth({
-        tokenId: state.tokenId, environment, consumerEmail, accessToken, clientRefId,
-        authenticationAmount: authAmount, currencyCode, merchantName,
+        tokenId: state.tokenId,
+        environment,
+        consumerEmail,
+        accessToken,
+        clientRefId,
+        authenticationAmount: authAmount,
+        currencyCode,
+        merchantName,
+        ...(manualVisaConfig ? manualVisaSessionOptions(manualVisaConfig, window.location.origin) : {}),
       });
       const { assuranceData } = await flow.verify({
         container: containerRef.current,
@@ -136,10 +145,10 @@ export function DeviceBinding({ consumerEmail }: Props) {
   return (
     <Step stepKey="deviceBinding" title="Device Binding (FIDO / OTP)" response={response}>
       <Field label="Token ID">
-        <input className="input" value={state.tokenId ?? ""} onChange={(e) => setState((s) => ({ ...s, tokenId: e.target.value }))} />
+        <input className="input" readOnly={Boolean(manualVisaConfig)} value={state.tokenId ?? ""} onChange={(e) => setState((s) => ({ ...s, tokenId: e.target.value }))} />
       </Field>
       <Field label="Environment">
-        <select className="input" value={environment} onChange={(e) => setEnvironment(e.target.value)}>
+        <select className="input" disabled={Boolean(manualVisaConfig)} value={environment} onChange={(e) => setEnvironment(e.target.value)}>
           <option value="local">Local</option>
           <option value="dev">Dev</option>
           <option value="sandbox">Sandbox</option>
@@ -148,21 +157,13 @@ export function DeviceBinding({ consumerEmail }: Props) {
       </Field>
       <Row>
         <Field label="Authentication Amount">
-          <input className="input" value={authAmount} onChange={(e) => setAuthAmount(e.target.value)} />
+          <input className="input" readOnly={Boolean(manualVisaConfig)} value={authAmount} onChange={(e) => setAuthAmount(e.target.value)} />
         </Field>
-        <Field label="Currency Code">
-          <select className="input" value={currencyCode} onChange={(e) => setCurrencyCode(e.target.value)}>
-            <option value="840">840 — USD</option>
-            <option value="978">978 — EUR</option>
-            <option value="826">826 — GBP</option>
-            <option value="392">392 — JPY</option>
-            <option value="036">036 — AUD</option>
-            <option value="124">124 — CAD</option>
-          </select>
-        </Field>
+        {manualVisaConfig ? <Field label="Currency"><input className="input" readOnly value="840 (USD)" /></Field>
+          : <CurrencyField numeric value={currencyCode} onChange={setCurrencyCode} />}
       </Row>
       <Field label="Merchant Name (optional)">
-        <input className="input" placeholder="e.g. Best Buy" value={merchantName} onChange={(e) => setMerchantName(e.target.value)} />
+        <input className="input" readOnly={Boolean(manualVisaConfig)} placeholder="e.g. Best Buy" value={merchantName} onChange={(e) => setMerchantName(e.target.value)} />
       </Field>
       <Button onClick={handleStartSession} disabled={sessionStarted || loading}>Start Session</Button>
       <p className="text-xs text-gray-500 mt-1">

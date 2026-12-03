@@ -127,6 +127,83 @@ cd client-react && npm test && npm run build
 The tests cover lookup, delivery, rejection, pending reference rotation, successful
 verification and resend. They do not validate real issuer delivery.
 
+For internal Visa v2 production tests, open `https://localhost:4201/?flow=visa-v2-manual` on the configured local production server.
+This flow uses the existing live credentials and local API. It sets the Cleverbridge purchase amount to USD 25.00.
+Complete the verification steps that enrollment selects, including OTP delivery and submission when required.
+Request the token and DAVV. Enter the returned token number, token expiry, and three-digit DAVV in Cleverbridge manually.
+Enter the DAVV in the checkout CVC field. Report the observed checkout result in the demo after the attempt.
+See [manual production tests](docs/visa-v2-manual-checkout.md) for the procedure and verification limits.
+
+For Visa v2 Europe, open the demo and select the **Visa EU 3DS** test card ending in **0040**.
+The main demo shows the Europe steps when you select this card.
+The EU flow uses the existing demo credentials unless you configure a separate EU vault.
+For a separate vault, set `VGS_EU_CLIENT_ID`, `VGS_EU_CLIENT_SECRET`, and `VGS_EU_VAULT_ID` together.
+Set `VGS_EU_API_URL` if that tenant uses a different API endpoint.
+Configure each API tenant for its enrollment flow before testing. Other cards use the default API and credentials.
+Use **Enter your own card** to test another EU Visa card.
+Other test card selections retain their existing flows.
+The direct `?flow=visa-v2-europe` URL remains available.
+The dummy certification agent remains available at `?flow=visa-eu-dummy-agent`; the main navigation does not show it.
+Create the card with VGS Collect.
+Enter the consumer email during enrollment.
+Enter the verification amount, currency, merchant name, and HTTPS merchant URL.
+Visa requires this context for the initial options request. The attestation request preserves fractional digits.
+Card setup uses Agent Example and `https://agent.example.com` as its application identity.
+The purchase form uses Best Buy and `https://www.bestbuy.com` as its merchant defaults.
+Bank verification uses an iframe by default. Select Popup to use a separate window.
+Visa passkey authentication can still open its own popup.
+Change these values for your test merchant.
+Click **Check for an existing passkey**.
+If Visa returns an authentication option, click **Use existing passkey** to continue to the purchase form.
+The device confirms passkey availability during purchase authentication.
+If Visa requires issuer verification, click **Start new device binding**.
+If Visa returns registration options directly, click **Set up or link passkey**.
+Use **Check passkey again** to request fresh verification options.
+To remove a Visa binding, open **Advanced: remove Visa device binding**, check the device ID, and click **Remove Visa device binding**.
+The field uses the enrollment device ID when available. Supply the bound client device ID if it differs.
+Only `APPROVED` confirms removal and selects the new-binding path. `CHALLENGE` requires verification; `REJECTED` confirms no removal.
+The demo clears previous verification evidence. It keeps the card, token, purchase request, and instruction history.
+Removal does not delete a passkey from Apple Passwords or guarantee another 3DS challenge.
+If Visa requests a browser challenge, click **Start new device binding**.
+Allow popups for the demo.
+After issuer verification, click **Set up or link passkey** when Visa requests registration.
+In the Visa panel, click **Continue** to open the device's passkey prompt. Use **Cancel verification** to stop a pending ceremony.
+This step ends when Visa reports registration complete. It does not request PAYMENT options.
+The demo opens **Create Purchase Request** after successful setup or when you select **Use existing passkey**.
+Prepare purchase verification and complete each requested ceremony.
+Use **Authenticate purchase** for the separate PAYMENT ceremony.
+Supply fresh agent inputs for the displayed purchase scope in **Get Payment Credential**.
+The first credential call also creates the Visa instruction.
+The demo can report a sandbox outcome. It does not charge the card or establish settlement.
+The card and tenant must support Visa 3DS Web Step-Up. Visa can return a different verification method.
+
+The default callback is `/visa-3ds-callback.html` on the demo's HTTPS origin.
+Obtain Visa approval for this URL before the sandbox test.
+To use an existing approved callback, set `AGENTIC_VISA_EU_CALLBACK_URL` on the demo server.
+The callback accepts the same demo origin and the exact origins in `client-react/src/callback/config.js`.
+The configured origins include the local sandbox demo.
+The sandbox callback uses `https://agentic-nt.visa.sandbox.verygoodsecurity.app/`.
+Set `AGENTIC_VISA_EU_CALLBACK_URL=https://agentic-nt.visa.sandbox.verygoodsecurity.app/` on the merchant server after hosting and Visa approval.
+See [Visa Europe agent setup](docs/visa-europe-agent-setup.md) for agent registration, keys, and input requirements.
+The local simulation runtime continues to use synthetic cards and its separate callback.
+
+To use the current local Maranui source with sandbox providers, use the local override.
+It requires the Maranui checkout beside this repository, its sandbox configuration, and a local image with current runtime dependencies.
+Set `MARANUI_LOCAL_IMAGE` to that image. Set `MARANUI_DIR` if the checkout has a different path.
+Set `VISA_EU_RELATIONSHIP_ID`, `VISA_EU_WALLET_ID`, and `VISA_EU_TENANT_TRID_MAP` in your local configuration.
+Include the existing default tenant mapping if this API also serves the other demo cards.
+Set `VGS_EU_API_URL=http://host.docker.internal:8081` for this local sandbox API.
+Use a separate EU sandbox TRID and tenant mapping. Set `VGS_EU_CLIENT_ID`, `VGS_EU_CLIENT_SECRET`, and `VGS_EU_VAULT_ID` for that tenant.
+TRID selection occurs in the API tenant configuration. A test card selection does not change the TRID.
+Do not commit local identifiers or credentials.
+
+```bash
+docker compose -p agentic-tokens-sandbox -f compose.yaml -f compose.sandbox-local.yaml up --build -d
+```
+
+Open `https://localhost:4201/` and select the EU test card.
+The API listens on localhost port 8081. This override uses the demo's CMP endpoint for the local API.
+
 Each step auto-populates IDs into the next step.
 
 After a successful Amex enrollment, a separate **Unenrollment (Amex)** block is
@@ -182,11 +259,13 @@ The repo is set up to deploy as a Netlify site: the React build is served as sta
 1. In Netlify, **Add new site → Import from Git** and connect this repo.
 2. Build settings are picked up from `netlify.toml` — no overrides needed.
 3. Set **Site settings → Environment variables**: `VGS_CLIENT_ID`, `VGS_CLIENT_SECRET` (required), plus any optional VGS URLs / vault settings.
+   Set `AWS_LAMBDA_JS_RUNTIME=nodejs24.x` for Functions. Netlify requires this setting through its UI, CLI, or API, outside `netlify.toml`.
 4. **Branches → Production branch** = `main`. Every push to `main` triggers a fresh deploy.
 
 ### Local development with Netlify Functions
 
-Docker (`docker compose up`) still works as before. To run the Netlify build locally instead:
+Docker (`docker compose up`) still works as before. Use Node.js 24 for local Netlify commands to match the hosted build and Functions runtime.
+The pinned `@netlify/blobs` version requires Node.js 22.12 or later. To run the Netlify build locally instead:
 
 ```bash
 npm install -g netlify-cli

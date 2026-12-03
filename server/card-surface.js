@@ -90,7 +90,6 @@ async function fetchVgsCardSurface(cardId) {
 }
 
 function surfaceFromVgsCard(response) {
-  console.log('response---->' , response)
   const resource = response?.data?.data ?? response?.data ?? response;
   const attrs = resource?.attributes ?? {};
   const bin = stringOrNull(attrs.bin);

@@ -11,10 +11,16 @@ import { createMcpServer } from "../../mcp-server/src/server.js";
 
 const REQUEST_TTL_MS = 30 * 60 * 1000;
 
-class BlobsRequestStore {
-  constructor() {
-    this.store = getStore("agentic-mcp-flow-state");
+export class BlobsRequestStore {
+  constructor({ store, claims } = {}) {
+    this.store = store ?? getStore({ name: "agentic-mcp-flow-state", consistency: "strong" });
+    this.claims = claims ?? getStore({ name: "agentic-mcp-v2-claims", consistency: "strong" });
   }
+  async claim(key) {
+    const result = await this.claims.setJSON(key, { claimedAt: Date.now() }, { onlyIfNew: true });
+    return result.modified === true;
+  }
+  async release(key) { await this.claims.delete(key); }
   async get(id) {
     const value = await this.store.get(id, { type: "json" });
     if (!value) return null;
@@ -42,6 +48,8 @@ export default async (req) => {
     apiBaseUrl,
     appBaseUrl,
     requestStore: new BlobsRequestStore(),
+    visaFlow: process.env.AGENTIC_VISA_FLOW || "v1",
+    visaAgent: process.env.AGENTIC_VISA_AGENT,
     openBrowser: () => false, // no display on the server; agent surfaces the URL
     waitForBrowser: false,    // serverless can't wait minutes — the agent polls by re-calling
   });

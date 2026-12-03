@@ -1,3 +1,4 @@
+import { withDemoProfile } from "../../server/demo-profile.js";
 // Shared helpers for Netlify Functions.
 
 export function json(status, body) {
@@ -18,7 +19,7 @@ export class HttpError extends Error {
 export function wrap(fn) {
   return async (req, context) => {
     try {
-      return await fn(req, context);
+      return await withDemoProfile(req.headers.get("X-Demo-Profile"), () => fn(req, context));
     } catch (err) {
       if (err instanceof HttpError) return json(err.status, { error: err.message });
       const cause = err.cause?.message ?? err.cause?.code;

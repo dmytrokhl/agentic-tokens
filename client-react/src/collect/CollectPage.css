@@ -1,0 +1,57 @@
+.collect-embedded {
+  color: #18243d;
+  background: #fff;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+}
+
+.collect-embedded-content {
+  padding: 4px;
+}
+
+.collect-embedded label {
+  margin-bottom: 8px;
+  color: #526078;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.collect-embedded .input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 46px;
+  border: 1px solid #dce2ee;
+  border-radius: 10px;
+  background: #f9faff;
+  padding: 10px 12px;
+  color: #18243d;
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.collect-embedded .input:focus-within {
+  outline: 2px solid #b8c8ff;
+  outline-offset: 1px;
+  border-color: #496dff;
+}
+
+.collect-embedded .flex-1 {
+  min-width: 0;
+}
+
+.collect-embedded button {
+  min-height: 46px;
+  border-radius: 12px;
+  background: #315bff;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background 160ms ease;
+}
+
+.collect-embedded button:hover:not(:disabled) {
+  background: #2344cc;
+}
+
+.collect-embedded button:disabled {
+  background: #e2e7f1;
+  color: #65718a;
+}

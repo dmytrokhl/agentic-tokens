@@ -1,0 +1,8 @@
+{
+  "name": "agentic-certification-browser",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "check": "node --check runner.js", "test": "node --test runner.test.js" },
+  "dependencies": { "playwright": "1.65.1" }
+}

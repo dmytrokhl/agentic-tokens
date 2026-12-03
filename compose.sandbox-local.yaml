@@ -1,0 +1,34 @@
+services:
+  server:
+    environment:
+      VGS_API_URL: http://host.docker.internal:8081
+      AGENTIC_VISA_EU_CALLBACK_URL: https://sandbox.vgsapi.com/agentic-public/visa/3ds-callback/
+    depends_on:
+      - local-api
+  client:
+    environment:
+      PUBLIC_APP_URL: https://localhost:4201/
+  caddy:
+    ports: !override
+      - "127.0.0.1:4201:443"
+  local-api:
+    image: ${MARANUI_LOCAL_IMAGE:?Set MARANUI_LOCAL_IMAGE to a local Maranui runtime image}
+    entrypoint: []
+    command: ["python", "/vgs/src/app.py"]
+    env_file:
+      - ${MARANUI_DIR:-../maranui}/.env
+    environment:
+      CMP_BASE_URL: https://sandbox.vgsapi.com
+      VTS_RELATIONSHIP_ID: ${VISA_EU_RELATIONSHIP_ID:?Set the EU sandbox relationship ID}
+      VTS_CLIENT_WALLET_ACCOUNT_ID: ${VISA_EU_WALLET_ID:?Set the EU sandbox wallet ID}
+      TENANT_TRID_MAP: ${VISA_EU_TENANT_TRID_MAP:?Set the EU sandbox tenant mapping}
+      OTEL_SDK_DISABLED: "true"
+      DATABASE_URL: ""
+      UNSAFE_VERBOSE_LOGGING: "false"
+      LOG_LEVEL: INFO
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ${MARANUI_DIR:-../maranui}/agentic-api/src:/vgs/src:ro
+      - ${MARANUI_DIR:-../maranui}/agentic-api/config:/vgs/config:ro
+      - ${MARANUI_DIR:-../maranui}/ignore:/vgs/ignore:ro

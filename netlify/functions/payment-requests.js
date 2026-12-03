@@ -16,7 +16,7 @@ export default wrap(async (req) => {
   if (!match) return json(404, { error: "Not found" });
   const id = match[1];
 
-  const store = getStore("agentic-payment-requests");
+  const store = getStore({ name: "agentic-payment-requests", consistency: "strong" });
 
   if (req.method === "POST" && !id) {
     const body = await req.json().catch(() => ({}));
@@ -26,6 +26,7 @@ export default wrap(async (req) => {
       buyerId: body.buyerId ?? null,
       amount: body.amount,
       currency: body.currency ?? "USD",
+      ...(body.mandate ? { mandate: body.mandate } : {}),
       plan: body.plan ?? null,
       reason: body.reason ?? null,
       siteId: body.siteId ?? null,

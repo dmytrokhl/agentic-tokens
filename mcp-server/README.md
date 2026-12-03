@@ -290,6 +290,9 @@ AGENTIC_CLIENT_MODE=codex-cli node /absolute/path/to/agentic-tokens/mcp-server/s
 
 ## Configuration
 
+For the selected Visa v2 flow, follow the [Visa Europe agent setup guide](../docs/visa-europe-agent-setup.md).
+It covers agent registration, active keys, callback configuration, and the agent and merchant adapters.
+
 All optional, set in the MCP client's `env` block.
 
 | Env var | Default | Description |

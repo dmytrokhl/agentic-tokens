@@ -19,6 +19,8 @@ import {
 } from "./flow";
 
 import { AMEX_ENROLLMENT_EXAMPLE } from "./amex";
+import type { AppConfig } from "./api";
+import { manualVisaSteps, type ManualVisaPayment } from "./manual-visa";
 
 export type { CardholderVerification, Network, StepKey } from "./flow";
 
@@ -28,6 +30,7 @@ export interface OtpContext {
 }
 
 export interface AppState {
+  manualVisaPayment: ManualVisaPayment | null;
   agentContext: import("./amex").AgentContext;
   amexDeviceContext: (import("./amex").PaymentDeviceContext & { cardId: string }) | null;
   consumerEmail: string;
@@ -59,6 +62,7 @@ export interface AppState {
 
 function initialState(): AppState {
   return {
+    manualVisaPayment: null,
     agentContext: { ...AMEX_ENROLLMENT_EXAMPLE.agent },
     amexDeviceContext: null,
     consumerEmail: "",
@@ -82,6 +86,7 @@ function initialState(): AppState {
 export type LogFn = (msg: string) => void;
 
 interface AppStateContextValue {
+  manualVisaConfig: AppConfig | null;
   state: AppState;
   setState: Dispatch<SetStateAction<AppState>>;
   /** The ordered steps of the active flow — the single source of both order and numbering. */
@@ -98,7 +103,7 @@ interface AppStateContextValue {
 
 const AppStateContext = createContext<AppStateContextValue | null>(null);
 
-export function AppStateProvider({ children }: { children: ReactNode }) {
+export function AppStateProvider({ children, manualVisaConfig = null }: { children: ReactNode; manualVisaConfig?: AppConfig | null }) {
   const [state, setState] = useState<AppState>(initialState);
   const [logs, setLogs] = useState<string[]>([]);
   const sessionRef = useRef<unknown>(null);
@@ -123,7 +128,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       completed.add(step);
       const loading = new Set(s.loadingSteps);
       loading.delete(step);
-      const flow = stepsFor(s.network, s.cardholderVerification, s.agenticEnrollmentRequired);
+      const flow = manualVisaSteps(stepsFor(s.network, s.cardholderVerification, s.agenticEnrollmentRequired), Boolean(manualVisaConfig));
       const idx = flow.indexOf(step);
       // Unenrollment is optional and opened manually, never an automatic next step.
       const candidate = idx >= 0 ? flow[idx + 1] : undefined;
@@ -135,7 +140,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         activeStep: next,
       };
     });
-  }, []);
+  }, [manualVisaConfig]);
 
   // Applying the enroll response can swap the step list (e.g. device binding gives way to
   // ID&V). Only the facts are stored here; the caller's following completeStep("enroll") is
@@ -163,13 +168,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   // Recomputed only when one of the three flow facts changes, not on every log line.
   const flow = useMemo(
-    () => stepsFor(state.network, state.cardholderVerification, state.agenticEnrollmentRequired),
-    [state.network, state.cardholderVerification, state.agenticEnrollmentRequired],
+    () => manualVisaSteps(stepsFor(state.network, state.cardholderVerification, state.agenticEnrollmentRequired), Boolean(manualVisaConfig)),
+    [state.network, state.cardholderVerification, state.agenticEnrollmentRequired, manualVisaConfig],
   );
 
   return (
     <AppStateContext.Provider
       value={{
+        manualVisaConfig,
         state,
         setState,
         flow,

@@ -1,0 +1,9 @@
+services:
+  server:
+    environment:
+      VGS_API_URL: http://host.docker.internal:8081
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+  client:
+    environment:
+      VITE_DEFAULT_ENVIRONMENT: local

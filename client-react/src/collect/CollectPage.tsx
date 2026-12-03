@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchAccessToken, fetchConfig, loadCollectJs } from "../api";
+import "./CollectPage.css";
+import { collectValidationMessage, collectFailureMessage } from "./collect-errors";
 
 const FIELD_CSS = {
   "font-size": "14px",
@@ -8,7 +10,7 @@ const FIELD_CSS = {
   "&::placeholder": { color: "#9ca3af" },
 };
 
-type CardOption = "card1" | "card2" | "custom";
+type CardOption = "card1" | "card2" | "visaEu3ds" | "custom";
 
 const CARD_BRAND_KEYS = [
   "brand",
@@ -25,6 +27,7 @@ const CARD_BRAND_KEYS = [
 ];
 
 const TEST_CARDS = [
+  { id: "visaEu3ds" as CardOption, label: "Visa EU 3DS — ...0040", pan: "4395840142700040", cvv: "449", exp: "12 / 27" },
   { id: "card1" as CardOption, label: "Card 1 — ...1569", pan: "4622943123121569", cvv: "814", exp: "12 / 27" },
   { id: "card2" as CardOption, label: "Card 2 — ...1478", pan: "4622943123121478", cvv: "845", exp: "12 / 27" },
 ];
@@ -33,11 +36,14 @@ export function CollectPage() {
   const params = new URLSearchParams(window.location.search);
   const sessionId = params.get("sessionId") ?? "";
   const buyerId = params.get("buyer_id") ?? "";
+  const certification = params.get("certification") === "1";
+  const embedded = params.get("embedded") === "1";
 
   const [status, setStatus] = useState<"loading" | "ready" | "submitting" | "done" | "error">("loading");
+  const [collectReady, setCollectReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cardId, setCardId] = useState<string | null>(null);
-  const [option, setOption] = useState<CardOption>("card1");
+  const [option, setOption] = useState<CardOption>(certification ? "custom" : embedded ? "visaEu3ds" : "card1");
   const [readyForOption, setReadyForOption] = useState<CardOption | null>(null);
   const formRef = useRef<VgsCollectForm | null>(null);
   const fieldsRef = useRef<{ number?: VgsCollectField; cvc?: VgsCollectField; exp?: VgsCollectField }>({});
@@ -55,6 +61,7 @@ export function CollectPage() {
       try {
         const cfg = await fetchConfig();
         if (cancelled) return;
+        if (cfg.mockMode) throw new Error("Card collection is disabled in local mock mode. Open / to create a synthetic fixture card.");
         if (!cfg.vaultId) throw new Error("VGS vault not configured on server");
         await loadCollectJs(cfg.collectJsUrl);
         if (!window.VGSCollect) throw new Error("Collect.js failed to load");
@@ -70,9 +77,10 @@ export function CollectPage() {
           return;
         }
         formRef.current = form;
+        setCollectReady(true);
         setStatus("ready");
       } catch (err) {
-        setError((err as Error).message);
+        setError(collectFailureMessage(err));
         setStatus("error");
       }
     })();
@@ -85,7 +93,7 @@ export function CollectPage() {
 
   // (Re)create fields when option changes.
   useEffect(() => {
-    if (status !== "ready") return;
+    if (!collectReady) return;
     const form = formRef.current;
     if (!form) return;
     let cancelled = false;
@@ -121,16 +129,19 @@ export function CollectPage() {
     });
 
     return () => { cancelled = true; };
-  }, [status, option]);
+  }, [collectReady, option]);
 
   async function handleSubmit() {
     const form = formRef.current;
     if (!form) return;
+    setError(null);
     setStatus("submitting");
+    let created = false;
     try {
       const result = await form.createCard();
       const id = result?.data?.data?.id;
       if (!id) throw new Error("Card creation returned no id");
+      created = true;
       setCardId(id);
 
       const surface = extractCardSurface(result, collectStateRef.current);
@@ -139,11 +150,14 @@ export function CollectPage() {
       const payload = { cardId: id, buyerId, ...surface };
 
       // Tell the MCP server (via session bridge) that the card is ready.
-      await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      const sessionResult = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-      });
+      }).catch(() => null);
+      if (!sessionResult?.ok) {
+        throw new Error("The card was created, but the agent did not receive it. Do not save the card again. Return to the agent.");
+      }
 
       // Also store directly in the mock merchant catalog so MCP can look it up.
       if (buyerId) {
@@ -155,8 +169,9 @@ export function CollectPage() {
       }
       setStatus("done");
     } catch (err) {
-      setError((err as Error).message);
-      setStatus("error");
+      const validation = created ? null : collectValidationMessage(err);
+      setError(validation ?? collectFailureMessage(err));
+      setStatus(validation ? "ready" : "error");
     }
   }
 
@@ -266,17 +281,17 @@ export function CollectPage() {
   const fieldsReady = readyForOption === option;
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 flex items-center justify-center p-6">
-      <div className="bg-white rounded-lg shadow max-w-md w-full p-6">
-        <h1 className="text-xl font-semibold mb-1">Add a Card</h1>
+    <div className={embedded ? "collect-embedded" : "min-h-screen bg-gray-50 text-gray-900 flex items-center justify-center p-6"}>
+      <div className={embedded ? "collect-embedded-content" : "bg-white rounded-lg shadow max-w-md w-full p-6"}>
+        {!embedded && <><h1 className="text-xl font-semibold mb-1">Add a Card</h1>
         <p className="text-sm text-gray-500 mb-4">
           {buyerId ? <>Linking to <code className="font-mono">{buyerId}</code></> : "Card collection"}
-        </p>
+        </p></>}
 
         {status === "loading" && <div className="text-sm text-gray-500">Loading…</div>}
 
-        {status === "error" && (
-          <div className="bg-red-50 border border-red-300 text-red-700 text-sm rounded p-3">
+        {error && (
+          <div role="alert" className="bg-red-50 border border-red-300 text-red-700 text-sm rounded p-3">
             {error}
           </div>
         )}
@@ -287,15 +302,16 @@ export function CollectPage() {
               Card saved.
             </div>
             <div className="text-xs text-gray-500 font-mono break-all">{cardId}</div>
-            <p className="text-sm text-gray-500 mt-3">You can close this tab.</p>
+            <p className="text-sm text-gray-500 mt-3">{embedded ? "The agent will continue automatically." : "You can close this tab."}</p>
           </div>
         )}
 
         {(status === "ready" || status === "submitting") && (
           <>
-            <div className="mb-3">
+            {!certification && <div className="mb-3">
               <label className="block text-xs font-medium text-gray-600 mb-1">Card Selection</label>
               <select
+                aria-label="Card selection"
                 className="input"
                 value={option}
                 onChange={(e) => setOption(e.target.value as CardOption)}
@@ -304,7 +320,7 @@ export function CollectPage() {
                 {TEST_CARDS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
                 <option value="custom">Enter your own card</option>
               </select>
-            </div>
+            </div>}
 
             <div className="mb-2">
               <label className="block text-xs font-medium text-gray-600 mb-1">Card Number</label>
