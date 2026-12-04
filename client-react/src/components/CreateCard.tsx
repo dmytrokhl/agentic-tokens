@@ -1,3 +1,4 @@
+import { collectValidationMessage, collectFailureMessage } from "../collect/collect-errors";
 import { useEffect, useRef, useState } from "react";
 import { fetchAccessToken, fetchConfig, loadCollectJs } from "../api";
 import { useAppState, useStepStatus } from "../useAppState";
@@ -12,7 +13,7 @@ const FIELD_CSS = {
   "&::placeholder": { color: "#9ca3af" },
 };
 
-type CardOption = "visa1" | "visa2" | "mastercard" | "mastercardIdv" | "mastercard3ds" | "amexTest1" | "amexTest2" | "amex" | "amexOtp" | "custom";
+export type CardOption = "visa1" | "visa2" | "mastercard" | "mastercardIdv" | "mastercard3ds" | "amexTest1" | "amexTest2" | "amex" | "amexOtp" | "visaEu3ds" | "custom";
 
 interface TestCard {
   id: CardOption;
@@ -26,6 +27,7 @@ interface TestCard {
 const TEST_CARDS: TestCard[] = [
   { id: "visa1", label: "Visa — ...1569 / CVV 814 / 12/27", pan: "4622943123121569", cvv: "814", exp: "12 / 27", network: "visa" },
   { id: "visa2", label: "Visa — ...1478 / CVV 845 / 12/27", pan: "4622943123121478", cvv: "845", exp: "12 / 27", network: "visa" },
+  { id: "visaEu3ds", label: "Visa EU 3DS — ...0040 / CVV 449 / 12/27", pan: "4395840142700040", cvv: "449", exp: "12 / 27", network: "visa" },
   { id: "mastercard", label: "Mastercard — ...4574 / CVV 123 / 12/27", pan: "2222690420064574", cvv: "123", exp: "12 / 27", network: "mastercard" },
   { id: "mastercardIdv", label: "Mastercard — ...3496 / CVV 123 / 12/27", pan: "5387980000003496", cvv: "123", exp: "12 / 27", network: "mastercard" },
   { id: "mastercard3ds", label: "Mastercard 3DS — ...0148 / CVV 123 / 12/27", pan: "5453011910000148", cvv: "123", exp: "12 / 27", network: "mastercard" },
@@ -35,11 +37,26 @@ const TEST_CARDS: TestCard[] = [
   { id: "amexOtp", label: "Amex — ...1000 / CID 1111 / 12/27 (OTP required)", pan: "379843270071000", cvv: "1111", exp: "12 / 27", network: "amex" },
 ];
 
-export function CreateCard() {
-  const { state, setState, log, setLoading, completeStep } = useAppState();
-  const { loading, num } = useStepStatus("card");
-  const [response, setResponse] = useState<unknown>(null);
-  const [option, setOption] = useState<CardOption>("mastercardIdv");
+interface CollectCardFormProps {
+  loading: boolean;
+  onLoading: (loading: boolean) => void;
+  onCreated: (card: { cardId: string; network: Network }) => void;
+  onResponse: (response: unknown) => void;
+  log: (message: string) => void;
+  visaOnly?: boolean;
+  currentCard?: { cardId: string; network: Network };
+  showAllCards?: boolean;
+  selectedCard?: CardOption;
+  onSelectCard?: (card: CardOption) => void;
+}
+
+export function CollectCardForm({ loading, onLoading, onCreated, onResponse, log, visaOnly = false, currentCard, selectedCard, onSelectCard, showAllCards = false }: CollectCardFormProps) {
+  const [live, setLive] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ cardId: string; network: Network } | null>(null);
+  const displayedCard = currentCard ?? created;
+  const [localOption, setOption] = useState<CardOption>(visaOnly ? "custom" : "visa1");
+  const option = live ? "custom" : selectedCard ?? localOption;
   const [formInitialized, setFormInitialized] = useState(false);
   // Latest card type reported by Collect.js — used to detect the network for
   // custom PANs entered in the secure iframe (preset cards use their known PAN).
@@ -66,6 +83,8 @@ export function CreateCard() {
       try {
         const cfg = await fetchConfig();
         if (cancelled) return;
+        setLive(cfg.vaultEnv === "live");
+        if (cfg.vaultEnv === "live") setOption("custom");
         if (!cfg.vaultId) {
           setInitError("VGS_VAULT_ID is not configured on the server.");
           return;
@@ -131,28 +150,26 @@ export function CreateCard() {
       placeholder: "Card number",
       css: FIELD_CSS,
       showCardIcon: true,
-      ...(card && { prefillValue: card.pan }),
+      ...(card?.pan && { prefillValue: card.pan }),
     });
     const cvcField = form.cardCVCField("#cc-cvc", {
       placeholder: "CVV",
       css: FIELD_CSS,
-      ...(card && { prefillValue: card.cvv }),
+      ...(card?.cvv && { prefillValue: card.cvv }),
     });
     const expField = form.cardExpirationDateField("#cc-exp", {
       placeholder: "MM / YY",
       yearLength: 2,
       css: FIELD_CSS,
-      ...(card && { prefillValue: card.exp }),
+      ...(card?.exp && { prefillValue: card.exp }),
     });
     fieldsRef.current = { number: numberField, cvc: cvcField, exp: expField };
 
     Promise.all([numberField.promise, cvcField.promise, expField.promise]).then(() => {
       if (cancelled) return;
-      if (card) {
-        numberField.prefill();
-        cvcField.prefill();
-        expField.prefill();
-      }
+      if (card?.pan) numberField.prefill();
+      if (card?.cvv) cvcField.prefill();
+      if (card?.exp) expField.prefill();
       setReadyForOption(option);
     });
 
@@ -173,44 +190,49 @@ export function CreateCard() {
   async function handleCreate() {
     const form = formRef.current;
     if (!form) return;
-    setLoading("card", true);
-    log(`Step ${num}: Creating card via Collect.js…`);
+    setSubmitError(null);
+    onLoading(true);
+    log("Creating card via Collect.js…");
     try {
+      const network = resolveNetwork();
+      if (visaOnly && (option === "custom" || option === "visaEu3ds") && networkFromCardType(cardTypeRef.current) !== "visa") {
+        throw new Error("Use a Visa card for the Europe journey.");
+      }
       const result = await form.createCard();
-      setResponse(result);
+      onResponse(result);
       const cardId = result?.data?.data?.id;
       if (cardId) {
-        const network = resolveNetwork();
-        setState((s) => ({ ...s, cardId, network, tokenId: null, otpContext: null, otpVerifiedTokenId: null, intentId: null, assuranceData: null, mastercardAssuranceData: null,
-          cardholderVerification: null, agenticEnrollmentRequired: false,
-          completedSteps: new Set(),
-        }));
-        log(`Step ${num}: Card created — ${cardId} (${network})`);
-        completeStep("card");
+        const card = { cardId, network };
+        setCreated(card);
+        log(`Card created — ${cardId} (${network})`);
+        onCreated(card);
       } else {
-        log(`Step ${num}: Failed — ` + JSON.stringify(result));
-        setLoading("card", false);
+        log("Card creation failed. Check the response.");
+        onLoading(false);
       }
     } catch (err) {
-      log(`Step ${num}: Error — ` + (err as Error).message);
-      setResponse({ error: (err as Error).message });
-      setLoading("card", false);
+      log("Card creation failed.");
+      const message = collectValidationMessage(err) ?? collectFailureMessage(err);
+      setSubmitError(message);
+      onResponse({ error: message });
+      onLoading(false);
     }
   }
 
   return (
-    <Step stepKey="card" title="Create Card (VGS Collect)" response={response}>
+    <>
+      {submitError && <p role="alert" className="text-red-700 text-sm mb-2">{submitError}</p>}
       {initError && (
         <div className="bg-red-50 border border-red-300 text-red-700 text-sm rounded p-2 mb-2">
           {initError}
         </div>
       )}
 
-      {state.cardId && (
+      {displayedCard && (
         <div className="text-sm mb-1">
           Detected network:{" "}
-          <span className={`inline-block px-2 py-0.5 rounded text-xs font-semibold ${NETWORK_META[state.network].badgeCss}`}>
-            {NETWORK_META[state.network].label}
+          <span className={`inline-block px-2 py-0.5 rounded text-xs font-semibold ${NETWORK_META[displayedCard.network].badgeCss}`}>
+            {NETWORK_META[displayedCard.network].label}
           </span>
         </div>
       )}
@@ -219,9 +241,10 @@ export function CreateCard() {
         <select
           className="input"
           value={option}
-          onChange={(e) => setOption(e.target.value as CardOption)}
+          disabled={loading}
+          onChange={(e) => { cardTypeRef.current = null; setOption(e.target.value as CardOption); onSelectCard?.(e.target.value as CardOption); }}
         >
-          {TEST_CARDS.map((c) => (
+          {TEST_CARDS.filter((card) => !live && (showAllCards || !visaOnly || card.network === "visa")).map((c) => (
             <option key={c.id} value={c.id}>{c.label}</option>
           ))}
           <option value="custom">Enter your own card</option>
@@ -243,6 +266,22 @@ export function CreateCard() {
       <Button onClick={handleCreate} disabled={!fieldsReady || loading}>
         {fieldsReady ? "Create Card" : "Loading Collect.js…"}
       </Button>
-    </Step>
+    </>
   );
+}
+
+export function CreateCard({ selectedCard, onSelectCard }: { selectedCard?: CardOption; onSelectCard?: (card: CardOption) => void }) {
+  const { state, setState, log, setLoading, completeStep } = useAppState();
+  const { loading, num } = useStepStatus("card");
+  const [response, setResponse] = useState<unknown>(null);
+  return <Step stepKey="card" title="Create Card (VGS Collect)" response={response}>
+    <CollectCardForm selectedCard={selectedCard} onSelectCard={onSelectCard} loading={loading} onLoading={(value) => setLoading("card", value)} onResponse={setResponse}
+      currentCard={state.cardId ? { cardId: state.cardId, network: state.network } : undefined}
+      log={(message) => log(`Step ${num}: ${message}`)} onCreated={({ cardId, network }) => {
+        setState((state) => ({ ...state, cardId, network, tokenId: null, otpContext: null, otpVerifiedTokenId: null,
+          intentId: null, assuranceData: null, mastercardAssuranceData: null, cardholderVerification: null,
+          agenticEnrollmentRequired: false, completedSteps: new Set() }));
+        completeStep("card");
+      }} />
+  </Step>;
 }

@@ -127,6 +127,19 @@ cd client-react && npm test && npm run build
 The tests cover lookup, delivery, rejection, pending reference rotation, successful
 verification and resend. They do not validate real issuer delivery.
 
+**Visa v2 Europe** — select the **Visa EU 3DS** test card ending in **0040**:
+
+1. **Create Card** — collects the card with VGS Collect
+2. **Enroll Agentic Token**
+3. **Device Binding / Cardholder Verification** — issuer verification and passkey registration, when required
+4. **Create Purchase Request**
+5. **Purchase Verification** — authenticates the purchase with the passkey
+6. **Get Payment Credential** — creates the Visa instruction and returns its first credential
+7. **Confirm Transaction** — reports the payment outcome; does not charge the card
+
+The EU flow uses the existing demo credentials.
+See [Visa Europe setup](docs/visa-europe-agent-setup.md) for a separate EU vault, callback, and agent configuration.
+
 Each step auto-populates IDs into the next step.
 
 After a successful Amex enrollment, a separate **Unenrollment (Amex)** block is
@@ -182,11 +195,13 @@ The repo is set up to deploy as a Netlify site: the React build is served as sta
 1. In Netlify, **Add new site → Import from Git** and connect this repo.
 2. Build settings are picked up from `netlify.toml` — no overrides needed.
 3. Set **Site settings → Environment variables**: `VGS_CLIENT_ID`, `VGS_CLIENT_SECRET` (required), plus any optional VGS URLs / vault settings.
+   Set `AWS_LAMBDA_JS_RUNTIME=nodejs24.x` for Functions. Netlify requires this setting through its UI, CLI, or API, outside `netlify.toml`.
 4. **Branches → Production branch** = `main`. Every push to `main` triggers a fresh deploy.
 
 ### Local development with Netlify Functions
 
-Docker (`docker compose up`) still works as before. To run the Netlify build locally instead:
+Docker (`docker compose up`) still works as before. Use Node.js 24 for local Netlify commands to match the hosted build and Functions runtime.
+The pinned `@netlify/blobs` version requires Node.js 22.12 or later. To run the Netlify build locally instead:
 
 ```bash
 npm install -g netlify-cli

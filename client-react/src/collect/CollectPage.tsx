@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchAccessToken, fetchConfig, loadCollectJs } from "../api";
+import { collectValidationMessage, collectFailureMessage } from "./collect-errors";
 
 const FIELD_CSS = {
   "font-size": "14px",
@@ -8,7 +9,7 @@ const FIELD_CSS = {
   "&::placeholder": { color: "#9ca3af" },
 };
 
-type CardOption = "card1" | "card2" | "custom";
+type CardOption = "card1" | "card2" | "visaEu3ds" | "custom";
 
 const CARD_BRAND_KEYS = [
   "brand",
@@ -25,6 +26,7 @@ const CARD_BRAND_KEYS = [
 ];
 
 const TEST_CARDS = [
+  { id: "visaEu3ds" as CardOption, label: "Visa EU 3DS — ...0040", pan: "4395840142700040", cvv: "449", exp: "12 / 27" },
   { id: "card1" as CardOption, label: "Card 1 — ...1569", pan: "4622943123121569", cvv: "814", exp: "12 / 27" },
   { id: "card2" as CardOption, label: "Card 2 — ...1478", pan: "4622943123121478", cvv: "845", exp: "12 / 27" },
 ];
@@ -35,6 +37,7 @@ export function CollectPage() {
   const buyerId = params.get("buyer_id") ?? "";
 
   const [status, setStatus] = useState<"loading" | "ready" | "submitting" | "done" | "error">("loading");
+  const [collectReady, setCollectReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cardId, setCardId] = useState<string | null>(null);
   const [option, setOption] = useState<CardOption>("card1");
@@ -70,9 +73,10 @@ export function CollectPage() {
           return;
         }
         formRef.current = form;
+        setCollectReady(true);
         setStatus("ready");
       } catch (err) {
-        setError((err as Error).message);
+        setError(collectFailureMessage(err));
         setStatus("error");
       }
     })();
@@ -85,7 +89,7 @@ export function CollectPage() {
 
   // (Re)create fields when option changes.
   useEffect(() => {
-    if (status !== "ready") return;
+    if (!collectReady) return;
     const form = formRef.current;
     if (!form) return;
     let cancelled = false;
@@ -121,16 +125,19 @@ export function CollectPage() {
     });
 
     return () => { cancelled = true; };
-  }, [status, option]);
+  }, [collectReady, option]);
 
   async function handleSubmit() {
     const form = formRef.current;
     if (!form) return;
+    setError(null);
     setStatus("submitting");
+    let created = false;
     try {
       const result = await form.createCard();
       const id = result?.data?.data?.id;
       if (!id) throw new Error("Card creation returned no id");
+      created = true;
       setCardId(id);
 
       const surface = extractCardSurface(result, collectStateRef.current);
@@ -139,11 +146,14 @@ export function CollectPage() {
       const payload = { cardId: id, buyerId, ...surface };
 
       // Tell the MCP server (via session bridge) that the card is ready.
-      await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
+      const sessionResult = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-      });
+      }).catch(() => null);
+      if (!sessionResult?.ok) {
+        throw new Error("The card was created, but the agent did not receive it. Do not save the card again. Return to the agent.");
+      }
 
       // Also store directly in the mock merchant catalog so MCP can look it up.
       if (buyerId) {
@@ -155,8 +165,9 @@ export function CollectPage() {
       }
       setStatus("done");
     } catch (err) {
-      setError((err as Error).message);
-      setStatus("error");
+      const validation = created ? null : collectValidationMessage(err);
+      setError(validation ?? collectFailureMessage(err));
+      setStatus(validation ? "ready" : "error");
     }
   }
 
@@ -275,8 +286,8 @@ export function CollectPage() {
 
         {status === "loading" && <div className="text-sm text-gray-500">Loading…</div>}
 
-        {status === "error" && (
-          <div className="bg-red-50 border border-red-300 text-red-700 text-sm rounded p-3">
+        {error && (
+          <div role="alert" className="bg-red-50 border border-red-300 text-red-700 text-sm rounded p-3">
             {error}
           </div>
         )}
@@ -296,6 +307,7 @@ export function CollectPage() {
             <div className="mb-3">
               <label className="block text-xs font-medium text-gray-600 mb-1">Card Selection</label>
               <select
+                aria-label="Card selection"
                 className="input"
                 value={option}
                 onChange={(e) => setOption(e.target.value as CardOption)}

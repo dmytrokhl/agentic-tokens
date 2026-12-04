@@ -1,7 +1,7 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppStateProvider, useAppState } from "./useAppState";
 import { CARDHOLDER_VERIFICATION_META, type CardholderVerification, type StepKey } from "./flow";
-import { CreateCard } from "./components/CreateCard";
+import { CreateCard, type CardOption } from "./components/CreateCard";
 import { EnrollToken } from "./components/EnrollToken";
 import { OtpOptions } from "./components/OtpOptions";
 import { DeviceBinding } from "./components/DeviceBinding";
@@ -12,6 +12,8 @@ import { GetCryptogram } from "./components/GetCryptogram";
 import { ConfirmTransaction } from "./components/ConfirmTransaction";
 import { DeleteEnrollment } from "./components/DeleteEnrollment";
 import { Log } from "./components/Log";
+import { EuropeSandbox } from "./components/EuropeSandbox";
+import { selectDemoProfile, fetchConfig, type AppConfig } from "./api";
 
 export default function App() {
   return (
@@ -23,10 +25,36 @@ export default function App() {
 
 function AppContent() {
   const { state, flow, logs, reset } = useAppState();
+  const [selectedCard, setSelectedCard] = useState<CardOption>("mastercardIdv");
+  const [revision, setRevision] = useState(0);
+  const [europe, setEurope] = useState(false);
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const [configError, setConfigError] = useState("");
+  const configRequest = useRef(0);
+  useEffect(() => {
+    let cancelled = false;
+    const request = ++configRequest.current;
+    fetchConfig().then((value) => { if (!cancelled && request === configRequest.current) setConfig(value); })
+      .catch(() => { if (!cancelled && request === configRequest.current) setConfigError("Runtime configuration is unavailable. Check the demo server."); });
+    return () => { cancelled = true; };
+  }, []);
+  function selectCard(card: CardOption) {
+    reset();
+    setSelectedCard(card);
+    const useEurope = card === "visaEu3ds" || (europe && card === "custom");
+    setEurope(useEurope);
+    selectDemoProfile(useEurope ? "eu" : "default");
+    setConfig(null);
+    setConfigError("");
+    const request = ++configRequest.current;
+    fetchConfig().then((value) => { if (request === configRequest.current) setConfig(value); })
+      .catch(() => { if (request === configRequest.current) setConfigError("Runtime configuration is unavailable. Check the demo server."); });
+  }
   const [consumerEmail, setConsumerEmail] = useState("user@example.com");
 
   function handleReset() {
     reset();
+    setRevision((value) => value + 1);
     setConsumerEmail("user@example.com");
   }
 
@@ -34,7 +62,7 @@ function AppContent() {
   // order, and under which number all come from `flow` — this file never decides. Adding a
   // StepKey is a compile error here until it gets a block.
   const stepBlocks: Record<StepKey, ReactNode> = {
-    card: <CreateCard />,
+    card: <CreateCard key={`${selectedCard}:${revision}`} selectedCard={selectedCard} onSelectCard={selectCard} />,
     enroll: <EnrollToken consumerEmail={consumerEmail} setConsumerEmail={setConsumerEmail} />,
     otpOptions: <OtpOptions key={`${state.cardId}:${state.tokenId}:${state.enrollmentVersion}`} />,
     deviceBinding: <DeviceBinding consumerEmail={consumerEmail} />,
@@ -59,12 +87,18 @@ function AppContent() {
       </div>
       <p className="text-gray-500 text-sm mb-4">Step-by-step integration reference for the VGS Agentic Tokens API</p>
 
+
+      {europe ? configError ? <div role="alert"><p>{configError}</p><button className="text-blue-700 underline" onClick={() => selectCard("visa1")}>Choose another card</button></div>
+        : !config ? <p role="status">Loading Europe configuration…</p>
+          : <EuropeSandbox key={`${selectedCard}:${revision}`} config={config} selectedCard={selectedCard} onSelectCard={selectCard} />
+        : <>
       <FlowIndicator verification={state.network === "mastercard" && state.tokenId ? "otp" : state.cardholderVerification} />
 
       {flow.map((key) => (
         <Fragment key={key}>{stepBlocks[key]}</Fragment>
       ))}
       <Log entries={logs} />
+      </>}
     </div>
   );
 }

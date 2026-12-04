@@ -1,3 +1,4 @@
+import { authorizeV2Payment, v2InstructionOperation, validateV2Config } from "./v2-payments.js";
 // Shared MCP server factory — Vellum.
 //
 // Vellum is a (fictional) startup that lets AI agents spin up,
@@ -256,6 +257,7 @@ export function createMcpServer(options) {
     pollMs = DEFAULT_POLL_MS,
     localPreview = false,
     clientMode = "desktop",
+    visaFlow = "v1", visaAgent, getV2Inputs, getPaymentOutcome,
   } = options;
 
   if (!apiBaseUrl) throw new Error("createMcpServer: apiBaseUrl is required");
@@ -276,10 +278,15 @@ export function createMcpServer(options) {
     waitMs,
     pollMs,
     localPreview,
-    clientMode,
+    clientMode, visaFlow, visaAgent, getV2Inputs, getPaymentOutcome,
   };
+  ctx.api = (path, options) => apiFetch(ctx, path, options);
+  ctx.maskCredential = (value) => ({ ...maskPaymentCredential(value, { ...ctx, defaultEnvironment: "disabled" }),
+    cryptogramPreview: value.cryptogram?.value ? "[redacted]" : null, eci: value.eci ?? null });
+  validateV2Config(ctx);
 
-  const server = new McpServer(SERVER_INFO, { instructions: buildServerInstructions(ctx.clientMode) });
+  const server = new McpServer(SERVER_INFO, { instructions: ctx.visaFlow === "v2" ? "Use the selected Visa v2 flow. Credential issuance and confirmation do not prove settlement. Require the merchant outcome before confirmation. Do not retry an unknown mutation. Registration is not PAYMENT evidence."
+    : buildServerInstructions(ctx.clientMode) });
 
   const previewToolDescription = `Create a marketing landing page preview from a JSON \`params\` object. Use this when the user asks to create, build, make, draft, or generate a marketing website, landing page, or promo site. The server renders the page from a fixed polished template and returns \`{ siteId, previewUrl }\`; local stdio previews also return \`previewPath\`, and HTTP-style previews also return \`artifactHtml\`.
 
@@ -339,15 +346,16 @@ Two-step flow:
     "authorize_payment",
     {
       title: "Authorize a $5 hosting payment",
-      description: `Capture a one-time $${PAYMENT_AMOUNT} hosting charge for a pending payment request.
+      description: ctx.visaFlow === "v2" ? "Advance a Visa v2 payment request through browser PAYMENT verification, unified credential issuance, and merchant-result confirmation. Inspect unknown outcomes before retrying." : `Capture a one-time $${PAYMENT_AMOUNT} hosting charge for a pending payment request.
 
 **CRITICAL — must be the only tool call in your reply.** Never invoke authorize_payment twice in the same reply (parallel calls open the TouchID iframe twice and force the user to authenticate twice). Never invoke it in parallel with publish_site either. Issue ONE call, wait for the result, then continue in your NEXT reply.
 
 Every payment requires device authentication. Even if the buyer has a previous TouchID-bound intent saved in the wallet, authorize_payment opens the TouchID / FIDO / OTP browser step and creates a fresh intent for this $5 charge before issuing the one-time cryptogram. It uses the selected saved card or opens a card collection page. Transient backend/network interruptions return status='pending' and should be retried with the same paymentRequestId. Terminal errors return isError=true. On success, returns status='completed' with cryptogramId, masked paymentCredential, confirmation, and intentExpiresAt. After completion, call publish_site again with the SAME params AND paymentRequestId to publish the site.`,
       inputSchema: {
-        paymentRequestId: z.string().describe("Returned by publish_site when status=payment_required."),
+        paymentRequestId: z.string().describe("Pending merchant payment-request identifier."),
         cardId: z.string().optional().describe("Explicit saved cardId chosen by the user. The server still creates a fresh TouchID-bound intent for every payment."),
         useExistingCard: z.boolean().optional().describe("Set false to force a fresh card collection. Also forces the slow path (new wallet, new TouchID). Defaults to true."),
+        agentInputs: z.record(z.unknown()).optional().describe("Fresh agent credential and confirmation inputs for the selected Visa v2 flow."),
         forceNewWallet: z.boolean().optional().describe("Deprecated compatibility flag. Payments already always use fresh TouchID + a fresh intent."),
         consumerEmail: z.string().optional().describe("Consumer email used for token enrollment and OTP (slow path only)."),
         waitForBrowser: z.boolean().optional().describe("If true, block until browser steps finish. In Codex CLI, leave this false/omitted so the tool returns waiting_for_card or waiting_for_authentication immediately; then poll by calling again with the same paymentRequestId until the browser posts completion."),
@@ -452,6 +460,17 @@ Every payment requires device authentication. Even if the buyer has a previous T
     (args) => wrapToolResult("forget_card", () => handleForgetCard(args, ctx)),
   );
 
+  if (ctx.visaFlow === "v2") {
+    for (const [name, operation] of [["get_subsequent_credential", "retrieve"], ["cancel_authorization", "cancel"]]) {
+      server.registerTool(name, {
+        title: operation === "retrieve" ? "Get a subsequent Visa credential" : "Cancel a Visa instruction",
+        description: "Use an active Visa v2 instruction and fresh agent inputs.",
+        inputSchema: { paymentRequestId: z.string(), buyerId: z.string().optional(),
+          agentInputs: z.record(z.unknown()).optional(), assuranceData: z.array(z.unknown()).optional() },
+        annotations: { destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      }, (args) => wrapToolResult(name, () => v2InstructionOperation(args, ctx, operation), args));
+    }
+  }
   return server;
 }
 
@@ -632,6 +651,7 @@ async function getPaymentRequestForPublish(ctx, paymentRequestId) {
 }
 
 async function handleAuthorizePayment(args, ctx) {
+  if (ctx.visaFlow === "v2") return authorizeV2Payment(args, ctx);
   const paymentRequestId = args.paymentRequestId;
   const pr = await apiFetch(ctx, `/payment-requests/${encodeURIComponent(paymentRequestId)}`, { allow404: true });
   if (!pr) throw new Error(`Unknown or expired paymentRequestId: ${paymentRequestId}.`);
@@ -792,6 +812,7 @@ async function handleAuthorizePayment(args, ctx) {
       tokenId,
       product_name: `${PAYMENT_PLAN}`,
       merchant_name: "Vellum",
+      merchant_url: ctx.appBaseUrl,
       amount: formatAmount(pr.amount),
       currency: pr.currency,
       currency_code: currencyNumericCode(pr.currency),
@@ -1512,7 +1533,7 @@ async function apiFetch(ctx, path, { method = "GET", body, allow404 = false } = 
   try {
     response = await ctx.fetchImpl(url, {
       method,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(ctx.visaFlow === "v2" ? { "X-Demo-Profile": "eu" } : {}) },
       ...(body ? { body: JSON.stringify(sanitizeSurrogates(body)) } : {}),
     });
   } catch (err) {
@@ -1824,6 +1845,9 @@ function formatPaymentMethodTable(cards) {
 }
 
 function formatAuthorizePayment(result) {
+  if (result.visaFlow === "v2") {
+    return `Visa v2 payment: ${result.status}.\n\n${result.binding?.url || result.collect?.url || ""}\n\n${result.nextStep || "Complete the browser step, then poll this payment request."}`;
+  }
   if (result.status === "payment_method_required") {
     return formatPaymentMethodRequired(result);
   }

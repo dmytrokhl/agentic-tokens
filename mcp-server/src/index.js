@@ -26,7 +26,8 @@ const waitForBrowser = process.env.AGENTIC_WAIT_FOR_BROWSER === undefined
   : process.env.AGENTIC_WAIT_FOR_BROWSER !== "false";
 const browserApp = process.env.AGENTIC_BROWSER_APP || defaultBrowserOverride();
 
-if (/^https:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/.test(appBaseUrl)) {
+const selectedV2 = process.env.AGENTIC_VISA_FLOW === "v2";
+if (!selectedV2 && /^https:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/.test(appBaseUrl)) {
   process.env.NODE_TLS_REJECT_UNAUTHORIZED ??= "0";
 }
 
@@ -48,6 +49,8 @@ const server = createMcpServer({
   // (store on the backend, return previewUrl).
   localPreview: process.env.AGENTIC_LOCAL_PREVIEW !== "false",
   clientMode: codexCliMode ? "codex-cli" : (clientMode || "desktop"),
+  visaFlow: process.env.AGENTIC_VISA_FLOW || "v1",
+  visaAgent: process.env.AGENTIC_VISA_AGENT,
 });
 
 await server.connect(new StdioServerTransport());

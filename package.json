@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "@netlify/blobs": "^8.1.0",
+    "@netlify/blobs": "11.1.6",
     "zod": "^3.23.8"
   }
 }

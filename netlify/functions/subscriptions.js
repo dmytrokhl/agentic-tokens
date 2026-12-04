@@ -24,7 +24,7 @@ export default wrap(async (req) => {
   if (!match) return json(404, { error: "Not found" });
   const buyerId = match[1];
 
-  const store = getStore("agentic-subscriptions");
+  const store = getStore({ name: "agentic-subscriptions", consistency: "strong" });
 
   if (req.method === "GET" && buyerId) {
     const sub = await store.get(buyerId, { type: "json" });

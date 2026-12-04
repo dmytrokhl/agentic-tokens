@@ -11,6 +11,7 @@
   publish = "client-react/dist"
 
 [build.environment]
+  NODE_VERSION = "24"
   # VGS API URLs and vault settings are public — exclude them from Netlify's
   # secrets scanner (which would otherwise flag them when they appear both as
   # env vars and as default strings in the bundled functions).

@@ -1,16 +1,21 @@
+import { demoEnvironment, euProfileConfigured, withDemoProfile } from "./demo-profile.js";
+import { europeBrowserConfig } from "./europe-config.js";
 import express from "express";
-import { config as loadEnv } from "dotenv";
+import { installV2Routes } from "./v2-adapter.js";
+import { installDeviceBindingRoutes } from "./device-bindings.js";
 import { config as vgsConfig, callVgs, getAccessToken, hasCredentials } from "./vgs.js";
 import { enrichCardSurface, enrichMissingCardSurfaces } from "./card-surface.js";
 import { getOtpOptions, sendOrVerifyOtp } from "./otp.js";
 
-loadEnv();
-
 const app = express();
+app.use((req, res, next) => {
+  try { withDemoProfile(req.get("X-Demo-Profile"), next); }
+  catch (error) { res.status(503).json({ error: error.message }); }
+});
 app.use((req, res, next) => {
   res.header("Access-Control-Allow-Origin", "*");
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE");
-  res.header("Access-Control-Allow-Headers", "Content-Type");
+  res.header("Access-Control-Allow-Headers", "Content-Type, X-Demo-Profile");
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 });
@@ -21,6 +26,8 @@ app.use((err, req, res, next) => {
   }
   next(err);
 });
+installV2Routes(app, { callVgs, apiUrl: () => vgsConfig.apiUrl });
+installDeviceBindingRoutes(app, { callVgs, apiUrl: () => vgsConfig.apiUrl });
 
 const PORT = process.env.PORT || 3000;
 
@@ -40,6 +47,7 @@ function handler(fn) {
 
 // GET /api/token — get access token for SDK (device binding calls VGS API from the browser)
 app.get("/api/token", handler(async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   const token = await getAccessToken();
   res.json({ access_token: token });
 }));
@@ -47,7 +55,10 @@ app.get("/api/token", handler(async (req, res) => {
 // GET /api/config — runtime config for the browser (vault id, environment)
 // Keeps client builds env-agnostic: no Vite rebuild required when the vault changes.
 app.get("/api/config", (req, res) => {
+  res.set("Cache-Control", "private, no-store");
   res.json({
+    ...europeBrowserConfig(demoEnvironment()),
+    euProfileConfigured: euProfileConfigured(),
     vaultId: vgsConfig.vaultId,
     vaultEnv: vgsConfig.vaultEnv,
     collectJsUrl: process.env.VGS_COLLECT_JS || "https://js.verygoodvault.com/vgs-collect/4.0.0/vgs-collect.js",
@@ -61,7 +72,7 @@ app.get("/api/config", (req, res) => {
 app.post("/api/cards/:cardId/agentic-tokens", handler(async (req, res) => {
   const { status, data } = await callVgs(
     vgsConfig.apiUrl, "POST",
-    `/cards/${req.params.cardId}/agentic-tokens`,
+    `/cards/${encodeURIComponent(req.params.cardId)}/agentic-tokens`,
     req.body
   );
   res.status(status).json(data);
@@ -247,6 +258,7 @@ function debugMerchantCard(stage, buyerId, body, surface) {
 }
 
 // --- Start ---
+
 
 app.listen(PORT, () => {
   console.log(`Sample app running on port ${PORT}`);
